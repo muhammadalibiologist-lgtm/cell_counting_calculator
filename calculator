@@ -1,0 +1,184 @@
+import cv2
+import numpy as np
+import os
+import time
+
+# -----------------------------
+# Global variables
+# -----------------------------
+count = 0
+marked_points = []
+current_color = (0, 255, 0)  # Default color is green
+image = None
+clone = None
+start_time = None   # Stopwatch start
+elapsed_time = 0    # Store elapsed time
+running = False     # Stopwatch state
+
+# Color options
+COLORS = {
+    'green': (0, 255, 0),
+    'red': (0, 0, 255),
+    'blue': (255, 0, 0),
+    'yellow': (0, 255, 255),
+    'purple': (128, 0, 128)
+}
+
+# -----------------------------
+# Drawing the separate counter window
+# -----------------------------
+def draw_ui_window():
+    """Draws the counter/stopwatch UI in a small, separate window."""
+    global elapsed_time
+
+    ui = np.zeros((160, 420, 3), dtype=np.uint8)  # black background
+
+    cv2.putText(ui, f"Count: {count}", (20, 40),
+                cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
+
+    minutes = int(elapsed_time // 60)
+    seconds = int(elapsed_time % 60)
+    cv2.putText(ui, f"Time: {minutes:02d}:{seconds:02d}", (220, 40),
+                cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 255), 2)
+
+    cv2.putText(ui, "Click: Count colony", (20, 80),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (200, 200, 200), 1)
+    cv2.putText(ui, "R: Reset  C: Color  S: Save  ESC: Exit", (20, 110),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (200, 200, 200), 1)
+
+    # Color boxes
+    y_start = 40
+    for i, (color_name, bgr) in enumerate(COLORS.items()):
+        y = 130 + i * 25
+        cv2.rectangle(ui, (20, y), (40, y + 20), bgr, -1)
+        cv2.putText(ui, color_name, (50, y + 15),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+        if bgr == current_color:
+            cv2.rectangle(ui, (18, y - 2), (42, y + 22), (255, 255, 255), 2)
+
+    cv2.imshow("Counter / Controls", ui)
+
+# -----------------------------
+# Mouse callback
+# -----------------------------
+def mouse_callback(event, x, y, flags, param):
+    global count, clone, image, marked_points, current_color, start_time, running, elapsed_time
+
+    if event == cv2.EVENT_LBUTTONDOWN:
+        # Start stopwatch only on the first click
+        if not running and start_time is None:
+            start_time = time.time()
+            running = True
+
+        # Count a colony
+        count += 1
+        marked_points.append((x, y, current_color))
+
+        # Draw a marker at the clicked position
+        cv2.circle(image, (x, y), 8, current_color, 2)
+        cv2.circle(image, (x, y), 4, current_color, -1)
+
+        # Update both windows
+        update_display()
+
+# -----------------------------
+# Update display
+# -----------------------------
+def update_display():
+    global image, clone, start_time, running, elapsed_time
+
+    # Redraw markers on a fresh copy
+    img_with_markers = clone.copy()
+    for (x, y, color) in marked_points:
+        cv2.circle(img_with_markers, (x, y), 8, color, 2)
+        cv2.circle(img_with_markers, (x, y), 4, color, -1)
+
+    # Update stopwatch time
+    if running and start_time is not None:
+        elapsed_time = time.time() - start_time
+
+    # Show the full original image in its own window
+    cv2.imshow("Colony Counter", img_with_markers)
+
+    # Show the UI window separately
+    draw_ui_window()
+
+# -----------------------------
+# Main function
+# -----------------------------
+def main():
+    global image, clone, current_color, start_time, count, marked_points, running, elapsed_time
+
+    # Load image
+    image_path = "/Users/ayeshajaved/Desktop/Ali_work/python_prjects/Well_Images/N12/N_12_f.jpeg"
+    if not os.path.exists(image_path):
+        print("Error: Image not found!")
+        return
+
+    image = cv2.imread(image_path)
+    if image is None:
+        print("Error: Failed to load image!")
+        return
+
+    # Optional resize if extremely large (keeps full image visible on screen)
+    height, width = image.shape[:2]
+    max_dim = 1200
+    if max(height, width) > max_dim:
+        scale = max_dim / max(height, width)
+        image = cv2.resize(image, None, fx=scale, fy=scale)
+
+    clone = image.copy()
+    start_time = None
+    running = False
+    elapsed_time = 0
+
+    cv2.namedWindow("Colony Counter", cv2.WINDOW_AUTOSIZE)
+    cv2.setMouseCallback("Colony Counter", mouse_callback)
+
+    update_display()
+
+    while True:
+        key = cv2.waitKey(100) & 0xFF
+        update_display()  # Keep UI updated
+
+        if key == ord('r'):
+            count = 0
+            marked_points = []
+            start_time = None
+            running = False
+            elapsed_time = 0
+            update_display()
+
+        elif key == ord('c'):
+            colors = list(COLORS.values())
+            current_idx = colors.index(current_color)
+            current_color = colors[(current_idx + 1) % len(colors)]
+            update_display()
+
+        elif key == ord('s'):
+            running = False
+            # Save image with markers
+            output = clone.copy()
+            for (x, y, color) in marked_points:
+                cv2.circle(output, (x, y), 8, color, 2)
+                cv2.circle(output, (x, y), 4, color, -1)
+            filename = f"colony_count_{count}.jpg"
+            cv2.imwrite(filename, output)
+            print(f"Saved result to {filename}")
+
+            # Save coordinates
+            with open(f"colony_positions_{count}.csv", "w") as f:
+                f.write("X,Y,Color\n")
+                for (x, y, color) in marked_points:
+                    color_name = [k for k, v in COLORS.items() if v == color][0]
+                    f.write(f"{x},{y},{color_name}\n")
+            print(f"Saved coordinates to colony_positions_{count}.csv")
+
+        elif key == 27:  # ESC
+            break
+
+    cv2.destroyAllWindows()
+
+# -----------------------------
+if __name__ == "__main__":
+    main()
